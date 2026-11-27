@@ -1,16 +1,38 @@
-# uq-math7012-code
+# Parameter compensation in physics-informed neural networks
 
 Code for the MATH7012 thesis *System identification with physics-informed neural
-networks: a simulation study of parameter compensation under model
-misspecification* (Joshua Cox, The University of Queensland, November 2026).
+networks: a simulation study of parameter compensation under model misspecification*
+(Joshua Cox, The University of Queensland, November 2026).
+[Thesis PDF](https://github.com/joshcc27/uq-math7012-code/releases/download/v1.1.0/thesis.pdf).
 
-The studies fit inverse physics-informed neural networks (PINNs) to synthetic
-data from two models whose imposed equation is deliberately wrong: a damped
-oscillator with its damping fixed away from the truth, and advection--diffusion
-with a reaction sink omitted. Each design crosses the misspecification severity
-`s` with the physics weight `Λ`, repeats every cell over noise and network seeds,
-and compares each PINN estimate with two targets that need no network: the
-equation-fit target `θ_eq(s)` and the solution-fit target `θ_sol(s)`.
+Physics-informed neural networks (PINNs) are used to estimate physical parameters by
+fitting a network to data while penalising departures from a differential equation.
+Every such equation leaves something out, and a fitted parameter can absorb what was left
+out, so that the model fits the data while the parameter no longer measures the quantity
+it is named after. The thesis measures how the degree of misspecification and the physics
+weight together decide the fitted value.
+
+The studies fit inverse PINNs to synthetic data from two models whose imposed equation is
+deliberately wrong: a damped oscillator with its damping fixed away from the truth, and
+advection-diffusion with a reaction sink omitted. Each design crosses the misspecification
+severity `s` with the physics weight `Λ`, repeats every cell over noise and network seeds,
+and compares each PINN estimate with two targets that need no network. The equation-fit
+target `θ_eq(s)` best fits the imposed equation to the true state. The solution-fit target
+`θ_sol(s)` is the parameter whose exact solution best fits noise-free observations.
+
+## Findings
+
+- In the oscillator, a stronger physics weight moves the fitted frequency from near the
+  equation-fit target towards the solution-fit target, and further from its physical value.
+- In advection-diffusion, the fitted diffusivity shows no such movement with the equation
+  checked at 600 collocation points. With 9,600 points and the same data it follows the
+  oscillator's pattern at every severity and weight compared.
+- Neither training loss reveals these shifts. A small residual at the collocation points
+  doesn't show that the equation holds between them, and the data loss rises clearly above
+  the noise level only at strong weights, if at all.
+
+In the designs studied, the physics weight and the collocation design change the value a
+PINN reports from the same data, so a fitted parameter should be reported with both.
 
 ## Setup
 
