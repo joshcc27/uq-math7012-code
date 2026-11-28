@@ -15,11 +15,11 @@ import pandas as pd
 from pinn_misspec.paths import ADVECTION_DIFFUSION, OSCILLATOR
 
 from . import frame as rf
-from .diagnostics import _control_failures
+from .diagnostics import control_failures
 
 CHECKS = {
     "oscillator": {
-        "study": rf.oscillator_study,
+        "study": rf.OSCILLATOR_STUDY,
         "prefix": "osc",
         "budget_steps": 18000,
         "standard_steps": 9000,
@@ -31,7 +31,7 @@ CHECKS = {
         "width": 0.8,  # of the text width, as printed
     },
     "advdiff": {
-        "study": rf.advdiff_study,
+        "study": rf.ADVDIFF_STUDY,
         "prefix": "advdiff",
         "budget_steps": 10000,
         "standard_steps": 5000,
@@ -200,7 +200,7 @@ def relaxed_figures(out):
     """Write the two relaxed-check figures to ``out``; return their file names."""
     names = []
     for spec in CHECKS.values():
-        study = spec["study"]()
+        study = spec["study"]
         main = rf.read_csv(study / "study.csv")
         relaxed = rf.read_csv(study / "relaxed" / "study.csv")
         longer = rf.read_csv(study / "relaxed" / f"steps-{spec['budget_steps']}" / "study.csv")
@@ -229,7 +229,7 @@ def relaxed_figures(out):
 def budget_counts():
     """Print how many runs of each budget check are still moving at twice the budget."""
     for system, spec in CHECKS.items():
-        study = spec["study"]()
+        study = spec["study"]
         comparison = budget_comparison(
             spec,
             rf.read_csv(study / "study.csv"),
@@ -244,7 +244,7 @@ def budget_counts():
 def screens():
     """Print the control screens: the controls passing their acceptance limits, by weight."""
     frame = rf.read_csv(OSCILLATOR / "protocol" / "weight-screen-2026-10-06" / "study.csv")
-    frame["passed"] = [not f for f in _control_failures(frame.astype(str).to_dict("records"))]
+    frame["passed"] = [not f for f in control_failures(frame.astype(str).to_dict("records"))]
     counts = frame.groupby("scaled_physics_weight").passed.agg(["sum", "count"])
     print("Table B.1, oscillator controls passing at 9000 updates, by weight:")
     print("  " + "  ".join(f"{w:g}: {s}/{n}" for w, (s, n) in counts.iterrows()))
@@ -257,7 +257,7 @@ def screens():
     for label, rate in (("0p003", 0.003), ("0p001", 0.001), ("0p0005", 0.0005)):
         path = ADVECTION_DIFFUSION / "protocol" / "rate-screen-2026-10-06" / f"theta-{label}"
         frame = rf.read_csv(path / "study.csv")
-        frame["passed"] = [not f for f in _control_failures(frame.astype(str).to_dict("records"))]
+        frame["passed"] = [not f for f in control_failures(frame.astype(str).to_dict("records"))]
         weak = frame[frame.scaled_physics_weight <= 0.3]
         strong = frame[frame.scaled_physics_weight >= 1.0]
         print(

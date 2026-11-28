@@ -1,4 +1,4 @@
-"""Configuration checks and training helpers shared by the two models."""
+"""Configuration checks, the network and the optimiser shared by the two models."""
 
 import equinox as eqx
 import jax
@@ -30,8 +30,8 @@ def apply_overrides(config, overrides, optional=None):
             mistyped setting fails instead of being ignored.
         optional: Maps each optional key to its default. An optional key is
             kept only when it differs from its default, so leaving it unset
-            gives the same configuration, and the same run id, as before the
-            key existed.
+            gives the same configuration, and the same run id, as a
+            configuration without the key.
 
     Returns:
         The updated configuration.
@@ -55,28 +55,6 @@ def cosine_adam(config, steps):
     }
 
 
-def resume(checkpoint, steps, initial_params):
-    """Return ``(params, optimizer_state, steps_done)`` to start or continue a run.
-
-    Args:
-        checkpoint: ``None``, or ``(params, optimizer_state, steps_done)`` from
-            an earlier part of the same run.
-        steps: The full budget of the run.
-        initial_params: The starting parameters, to check the checkpoint against.
-    """
-    if checkpoint is None:
-        return initial_params, None, 0
-    params, optimizer_state, steps_done = checkpoint
-    steps_done = int(steps_done)
-    if not 0 <= steps_done <= steps:
-        raise ValueError(
-            f"checkpoint reports {steps_done} completed updates, outside the budget of {steps}"
-        )
-    if jax.tree.structure(params) != jax.tree.structure(initial_params):
-        raise ValueError("checkpoint parameters do not match this configuration")
-    return params, optimizer_state, steps_done
-
-
 def relative_l2(estimate, reference):
     estimate, reference = np.asarray(estimate), np.asarray(reference)
     return float(np.linalg.norm(estimate - reference) / np.linalg.norm(reference))
@@ -87,7 +65,7 @@ def relative_error(value, reference):
 
 
 def build_network(config, in_size):
-    """Return the tanh MLP of a configuration: the residuals need second derivatives, which ReLU lacks."""
+    """Return the tanh MLP of a configuration; the residuals need second derivatives, which ReLU lacks."""
     return eqx.nn.MLP(
         in_size=in_size,
         out_size=1,

@@ -1,7 +1,7 @@
-"""Analyses of the diagnostic runs cited in the thesis.
+"""Analyses of the diagnostic runs cited in the thesis, and the position figure.
 
-Each prints its measures and verdict, without training a network. The archived
-collocation runs keep the format of the one-off scripts that made them
+Each analysis prints its measures and the verdict of its recorded decision rule. The
+archived collocation runs keep the format of the one-off scripts that made them
 (``cells/*.json``, or ``summary.csv`` and ``state-*.npz``); reruns through
 ``studies/`` write ``study.csv``, and both are read here. Columns that only archived
 runs have are shown only when present.
@@ -21,7 +21,6 @@ import pandas as pd
 from pinn_misspec import runner
 from pinn_misspec.advection_diffusion import study as adv_study
 from pinn_misspec.oscillator import study as osc_study
-from pinn_misspec.oscillator.targets import fit_relaxed, fit_solution
 from pinn_misspec.paths import ADVECTION_DIFFUSION, OSCILLATOR
 
 from . import frame as rf
@@ -37,7 +36,7 @@ CELL_NAMES = {
 }
 
 
-def _control_failures(rows):
+def control_failures(rows):
     """Recompute each row's control failures against its study's control limits."""
     failures = []
     for row in rows:
@@ -76,7 +75,7 @@ def cells(folder):
         return pd.DataFrame(records)
     rows = _study_rows(folder)
     frame = rows.rename(columns=CELL_NAMES)
-    frame["control_failures"] = _control_failures(rows.astype(str).to_dict("records"))
+    frame["control_failures"] = control_failures(rows.astype(str).to_dict("records"))
     frame["reproduced_abs_diff"] = np.nan
     return frame
 
@@ -254,7 +253,7 @@ def nested(folder):
         gap=("gap_rel_l2", "median"),
         runs=("ratio", "size"),
     )
-    print("\nTable 6.5, medians over the runs of each cell:")
+    print("\nTable C.4, medians over the runs of each cell:")
     print(table.to_string(float_format=lambda v: f"{v:.3g}"))
 
 
@@ -347,8 +346,11 @@ def residual(folder):
     print(summary.drop(columns="run_id").round(5).to_string(index=False))
 
 
-def budget_checks(folder=None):
-    """Where the diffusivity settles at 20000 updates, and the weight screen."""
+def budget_checks(folder):
+    """Where the diffusivity settles at 20000 updates, and the weight screen.
+
+    It reads fixed folders under both of its registered names, so ``--folder`` is ignored.
+    """
     diagnostics = ADVECTION_DIFFUSION / "diagnostics"
     coefficients = (("velocity", "velocity_true"), ("diffusivity", "diffusivity_true"))
     cell = ["severity", "scaled_physics_weight"]
@@ -395,7 +397,7 @@ def budget_checks(folder=None):
     settling = pd.DataFrame(rows)
 
     frame = rf.read_csv(diagnostics / "weight-screen-20000-2026-10-08" / "study.csv")
-    frame["failures"] = _control_failures(frame.astype(str).to_dict("records"))
+    frame["failures"] = control_failures(frame.astype(str).to_dict("records"))
     frame["passed"] = frame.failures.map(lambda f: not f)
     screen = (
         frame.groupby("scaled_physics_weight")
@@ -417,179 +419,6 @@ def budget_checks(folder=None):
     print(screen.round(4).to_string(index=False))
 
 
-def solution_fit_monte_carlo(count, path):
-    """Refit the noisy solution fits for noise seeds ``0..count-1`` into ``path``; no network."""
-    rows = []
-    for seed in range(count):
-        relaxed = fit_relaxed(osc_study.relaxed_config(0.0, 1.0, seed, 0), noise_free=False)
-        single = fit_solution(osc_study.study_config(0.0, 1.0, seed, 0), noise_free=False)
-        rows.append(
-            {
-                "noise_seed": seed,
-                "w0_two": relaxed["w0"],
-                "g_two": relaxed["g"],
-                "at_boundary_two": relaxed["at_boundary"],
-                "w0_one": single["w0"],
-            }
-        )
-        if seed % 100 == 99:
-            print(seed + 1, "done", flush=True)
-            pd.DataFrame(rows).to_csv(path, index=False)
-    pd.DataFrame(rows).to_csv(path, index=False)
-    print("finished", flush=True)
-
-
-def damping_bias(folder):
-    """The freed damping by noise seed against the solution fit to the same data."""
-    pd.set_option("display.width", 220)
-    root = OSCILLATOR / "study"
-    seeds = osc_study.FULL_DESIGN["noise_seeds"]
-    config = osc_study.relaxed_config(0.0, 1.0, seeds[0], 0)
-    w0_true, g_true = config["w0_true"], config["g_true"]
-    print(f"truth w0={w0_true:.6f} g={g_true}")
-    sol = pd.read_csv(root / "relaxed" / "references.csv")
-    sol = sol[sol.reference == "solution_fit"].set_index("noise_seed")
-    refs = pd.DataFrame({"g_solfit": pct(sol.g, g_true), "w0_solfit": pct(sol.w0, w0_true)})
-
-    budgets = (("9000", root / "relaxed"), ("18000", root / "relaxed" / "steps-18000"))
-    for label, source in budgets:
-        runs = pd.read_csv(source / "study.csv")
-        runs["g_pinn"] = pct(runs.g_final, g_true)
-        for weight in sorted(runs.scaled_physics_weight.unique()):
-            part = runs[runs.scaled_physics_weight == weight]
-            table = part.pivot(index="noise_seed", columns="init_severity", values="g_pinn").round(
-                2
-            )
-            table["g_solfit"] = refs.g_solfit.round(2)
-            print(f"\n== freed damping error (%) at Lambda={weight:g}, {label} updates")
-            print(table.to_string())
-            print("mean over seeds:", table.mean().round(2).to_dict())
-
-    print("\n== frequency references (%)")
-    print(refs[["w0_solfit"]].round(3).to_string())
-
-    print("\n== damping change over the last 10% of training (percentage points of truth)")
-    for label, source in budgets:
-        runs = pd.read_csv(source / "study.csv")
-        rows = []
-        for _, row in runs.iterrows():
-            g = np.load(source / row.trace_file)[:, 1]
-            tail = int(0.9 * (len(g) - 1))
-            rows.append(
-                {
-                    "weight": row.scaled_physics_weight,
-                    "init_severity": row.init_severity,
-                    "noise_seed": row.noise_seed,
-                    "drift": 100 * (g[-1] - g[tail]) / g_true,
-                }
-            )
-        drift = pd.DataFrame(rows).pivot_table(
-            index="init_severity", columns="weight", values="drift", aggfunc="median"
-        )
-        print(f"{label} updates, median over noise seeds")
-        print(drift.round(3).to_string())
-
-    mc_path = Path(folder) / "solfit_mc.csv"
-    if mc_path.exists():
-        mc = pd.read_csv(mc_path)
-        errors = pd.DataFrame(
-            {
-                "g_two": pct(mc.g_two, g_true),
-                "w0_two": pct(mc.w0_two, w0_true),
-                "w0_one": pct(mc.w0_one, w0_true),
-            }
-        )
-        n = len(errors)
-        print(
-            f"\n== noisy solution fits over noise seeds 0-{n - 1} ({n} seeds, "
-            f"{int(mc.at_boundary_two.sum())} at a boundary), errors in % of truth"
-        )
-        for column, name in (
-            ("g_two", "damping, two-coefficient fit"),
-            ("w0_two", "frequency, two-coefficient fit"),
-            ("w0_one", "frequency, one-coefficient fit at s = 0"),
-        ):
-            x = errors[column]
-            sd = x.std(ddof=1)
-            study_five = x[x.index.isin(seeds)]
-            print(
-                f"{name}: mean {x.mean():+.3f} (se {sd / np.sqrt(n):.3f}), sd {sd:.3f}, "
-                f"share positive {np.mean(x > 0):.2f}; study seeds mean {study_five.mean():+.3f}, "
-                f"sd of a five-seed mean {sd / np.sqrt(len(seeds)):.3f}, "
-                f"z {(study_five.mean() - x.mean()) / (sd / np.sqrt(len(seeds))):+.2f}"
-            )
-
-
-def _relaxed_rows(source, w0_true=2 * np.pi, g_true=0.3):
-    runs = pd.read_csv(source / "study.csv")
-    runs = runs[runs.scaled_physics_weight == 1.0]
-    return pd.DataFrame(
-        {
-            "noise_seed": runs.noise_seed,
-            "start": runs.init_severity,
-            "g_pinn": pct(runs.g_final, g_true),
-            "g_sol": pct(runs.g_sol, g_true),
-            "w0_pinn": pct(runs.w0_final, w0_true),
-            "w0_sol": pct(runs.w0_sol, w0_true),
-        }
-    )
-
-
-def negative_seeds(folder):
-    """The PINN against its own seed's solution fit, adding three negative-leaning noise seeds."""
-    w0_true = 2 * np.pi
-    study = OSCILLATOR / "study"
-    pd.set_option("display.width", 200)
-    new = _relaxed_rows(Path(folder) / "relaxed-negative-seeds")
-    old = _relaxed_rows(study / "relaxed" / "steps-18000")
-    old = old[old.start.isin(new.start.unique())]
-    both = pd.concat([old.assign(seeds="study 0-4"), new.assign(seeds="negative")])
-    both["g_diff"] = both.g_pinn - both.g_sol
-    both["w0_diff"] = both.w0_pinn - both.w0_sol
-    print("== relaxed check, Lambda = 1, 18000 updates, errors in % of truth")
-    print(both.round(3).to_string(index=False))
-    print("\nper seed, mean over starts:")
-    per_seed = both.groupby(["seeds", "noise_seed"])[
-        ["g_pinn", "g_sol", "g_diff", "w0_pinn", "w0_sol"]
-    ].mean()
-    print(per_seed.round(3).to_string())
-    print("\nmean over seeds of PINN minus solution fit (damping, frequency):")
-    diffs = both.groupby("noise_seed")[["g_diff", "w0_diff"]].mean()
-    print(
-        f"  all {len(diffs)} seeds: {diffs.g_diff.mean():+.3f} (sd {diffs.g_diff.std(ddof=1):.3f}), "
-        f"{diffs.w0_diff.mean():+.4f} (sd {diffs.w0_diff.std(ddof=1):.4f})"
-    )
-    print(
-        f"  correlation of PINN and solution-fit damping over seeds: "
-        f"{per_seed.g_pinn.corr(per_seed.g_sol):.3f}"
-    )
-
-    control = pd.read_csv(Path(folder) / "control-negative-seeds" / "study.csv")
-    main = pd.read_csv(study / "study.csv")
-    main = main[(main.severity == 0) & (main.scaled_physics_weight == 1.0)]
-    print(
-        "\n== s = 0 control, Lambda = 1, 9000 updates: frequency error (% of truth), "
-        "mean over network seeds"
-    )
-    for label, frame in (("study 0-4", main), ("negative", control)):
-        table = frame.groupby("noise_seed").agg(
-            w0_pinn=("w0_final", "mean"), w0_sol=("w0_sol", "first")
-        )
-        table = table.apply(lambda column: pct(column, w0_true))
-        print(label)
-        print(table.round(3).to_string())
-        print(
-            f"  mean PINN {table.w0_pinn.mean():+.3f}, mean solution fit {table.w0_sol.mean():+.3f}"
-        )
-
-
-def relaxed_damping_noise(folder):
-    """Why the freed damping errs high, and the negative-seed comparison."""
-    damping_bias(folder)
-    print()
-    negative_seeds(folder)
-
-
 # Median control frequency errors (%) at 9000 updates, from the oscillator's control screen.
 SCREEN_9000 = {300.0: -12.958, 1000.0: -25.814}
 
@@ -599,7 +428,7 @@ def large_weight_budget(folder):
     folder = Path(folder)
     frame = rf.read_csv(folder / "study.csv")
     frame = frame.assign(error=pct(frame.w0_final, frame.w0_true))
-    frame["failures"] = _control_failures(frame.astype(str).to_dict("records"))
+    frame["failures"] = control_failures(frame.astype(str).to_dict("records"))
     window = []
     for row in frame.itertuples():
         trace = np.load(folder / row.trace_file)
@@ -641,7 +470,7 @@ def dense_grid_summary(folder):
     frames = []
     for n_col in (600, 9600):
         frame = rf.read_csv(Path(folder) / f"n{n_col}" / "study.csv")
-        frame["failures"] = _control_failures(frame.astype(str).to_dict("records"))
+        frame["failures"] = control_failures(frame.astype(str).to_dict("records"))
         frames.append(rf.decompose(frame, "diffusivity", "diffusivity_true"))
     frame = pd.concat(frames, ignore_index=True)
     controls = frame[frame.severity == 0]
@@ -760,8 +589,8 @@ def dense_grid(folder):
         )
 
 
-# One shade and marker per severity, shared by both panels: one hue, light to
-# dark as severity grows (L* 60 to 25), the lightest at 3.2:1 contrast on white.
+# One shade and marker per severity, shared by both panels. The shades are one hue,
+# from L* 60 to 25 as severity grows; the lightest has 3.2:1 contrast on white.
 SEVERITY_STYLE = {
     -0.75: ("#5090f1", "v"),
     -0.5: ("#367edd", "^"),
@@ -778,21 +607,11 @@ def oscillator_positions():
     """Return the oscillator's median frequency position by severity (rows) and weight.
 
     Lambda = 100 comes from the 18000-update runs of every network seed, as in the
-    frequency table. Medians use every run: the oscillator's targets are the same for
+    frequency table. Medians use every run. The oscillator's targets are the same for
     every run, so each median position is the position of the median frequency.
     """
-    study = rf.read_csv(rf.oscillator_study() / "study.csv")
-    longer = pd.concat(
-        [rf.read_csv(path) for path in rf.oscillator_lambda100_sources()], ignore_index=True
-    )
-    reported = pd.concat(
-        [
-            study[study.scaled_physics_weight != 100.0],
-            longer[longer.scaled_physics_weight == 100.0],
-        ],
-        ignore_index=True,
-    )
-    frame = rf.decompose(reported, "w0", "w0_true", rf.FLOOR["w0"])
+    study = rf.read_csv(rf.OSCILLATOR_STUDY / "study.csv")
+    frame = rf.decompose(rf.reported_oscillator(study), "w0", "w0_true", rf.FLOOR["w0"])
     frame = frame[~frame.severity.isin(OSC_POSITION_LEFT_OUT)]
     return frame.groupby(["severity", "scaled_physics_weight"]).w0_position.median().unstack()
 
@@ -915,5 +734,4 @@ DIAGNOSTICS = {
     "weight-screen-20000-2026-10-08": (ADVECTION_DIFFUSION / "diagnostics", budget_checks),
     "collocation-thinned-2026-10-11": (OSCILLATOR / "diagnostics", thinned),
     "large-weight-budget-2026-10-25": (OSCILLATOR / "diagnostics", large_weight_budget),
-    "relaxed-damping-noise-2026-10-15": (OSCILLATOR / "diagnostics", relaxed_damping_noise),
 }

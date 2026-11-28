@@ -20,7 +20,6 @@ LONG = 2 * PHYSICS_STEPS
 
 
 def screen(steps, root, workers):
-    """Controls only, over the screened weights."""
     design = {
         **runner.control_slice(study.FULL_DESIGN),
         "scaled_weights": [0.1, 0.3, 1, 3, 10, 30, 100, 300, 1000, 3000],

@@ -1,9 +1,7 @@
-"""Every number the thesis quotes, recomputed from the saved results.
+"""The table rows and other values the thesis quotes, recomputed from the saved results.
 
-``tables`` prints the table rows as LaTeX, ``numbers`` the other quoted values and
-``intervals`` the cluster-bootstrap intervals (noise seeds resampled, 2000 draws, fixed
-seed). Medians, positions and intervals come from ``report.frame``, so they match the
-figures.
+``tables`` prints the table rows as LaTeX and ``numbers`` the other quoted values.
+Medians, positions and intervals come from ``report.frame``, so they match the figures.
 """
 
 import numpy as np
@@ -13,26 +11,16 @@ from pinn_misspec.paths import ADVECTION_DIFFUSION
 
 from . import diagnostics
 from .frame import (
+    ADVDIFF_STUDY,
     FLOOR,
-    advdiff_study,
+    OSCILLATOR_STUDY,
     bootstrap_median,
     decompose,
-    oscillator_lambda100_sources,
-    oscillator_study,
     read_csv,
+    reported_oscillator,
 )
 
-
-def _osc():
-    return oscillator_study()
-
-
-def _adv():
-    return advdiff_study()
-
-
-def _diag():
-    return ADVECTION_DIFFUSION / "diagnostics"
+ADV_DIAGNOSTICS = ADVECTION_DIFFUSION / "diagnostics"
 
 
 def num(x, digits=2, sign=True):
@@ -78,27 +66,13 @@ def cell_summary(frame, coefficient):
     return rows
 
 
-def reported_oscillator(study):
-    """Return the main-grid rows with Lambda = 100 taken from the 18000-update runs.
-
-    The standard budget is too short at Lambda = 100, so the frequency and state tables
-    report that column from every network seed at 18000 updates.
-    """
-    longer = pd.concat(
-        [read_csv(path) for path in oscillator_lambda100_sources()], ignore_index=True
-    )
-    longer = longer[longer.scaled_physics_weight == 100.0]
-    assert len(longer) == 105, f"expected 105 runs at Lambda 100, found {len(longer)}"
-    return pd.concat([study[study.scaled_physics_weight != 100.0], longer], ignore_index=True)
-
-
 def _residual_fits(frame, severity):
     """The residual fit along a data-only network, in archived references only."""
     return frame[(frame.severity == severity) & (frame.reference == "residual_fit")]
 
 
 def oscillator_rows():
-    study = read_csv(_osc() / "study.csv")
+    study = read_csv(OSCILLATOR_STUDY / "study.csv")
     frame = decompose(study, "w0", "w0_true", FLOOR["w0"])
     reported = reported_oscillator(study)
     reported_frame = decompose(reported, "w0", "w0_true", FLOOR["w0"])
@@ -108,8 +82,8 @@ def oscillator_rows():
     truth = float(study.w0_true.iloc[0])
 
     section("oscillator references by severity")
-    refs = read_csv(_osc() / "references.csv")
-    res = read_csv(_osc() / "residual_references.csv")
+    refs = read_csv(OSCILLATOR_STUDY / "references.csv")
+    res = read_csv(OSCILLATOR_STUDY / "residual_references.csv")
     for s in severities:
         r, q = refs[refs.severity == s], res[res.severity == s]
         target = 100 * (r[r.reference == "target"].w0.iloc[0] - truth) / truth
@@ -190,7 +164,7 @@ def oscillator_rows():
 
     section("oscillator Lambda = 100 budget check, network seed 0")
     long_frame = decompose(
-        read_csv(_osc() / "steps-18000" / "study.csv"), "w0", "w0_true", FLOOR["w0"]
+        read_csv(OSCILLATOR_STUDY / "steps-18000" / "study.csv"), "w0", "w0_true", FLOOR["w0"]
     )
     base = frame[(frame.network_seed == 0) & (frame.scaled_physics_weight == 100.0)]
     long_frame = long_frame[long_frame.scaled_physics_weight == 100.0]
@@ -210,14 +184,14 @@ def oscillator_rows():
 
 
 def advection_diffusion_rows():
-    study = read_csv(_adv() / "study.csv")
+    study = read_csv(ADVDIFF_STUDY / "study.csv")
     weights = sorted(study.scaled_physics_weight.unique())
     severities = sorted(study.severity.unique())
     a0, k0 = float(study.velocity_true.iloc[0]), float(study.diffusivity_true.iloc[0])
 
     section("advection-diffusion references by severity (diffusivity, velocity)")
-    refs = read_csv(_adv() / "references.csv")
-    res = read_csv(_adv() / "residual_references.csv")
+    refs = read_csv(ADVDIFF_STUDY / "references.csv")
+    res = read_csv(ADVDIFF_STUDY / "residual_references.csv")
     for name, truth in (("diffusivity", k0), ("velocity", a0)):
         print(f"%   {name}")
         for s in severities:
@@ -298,9 +272,9 @@ def advection_diffusion_rows():
 
 def settling():
     section("settling check, Lambda = 0.3, network seed 0, median diffusivity error")
-    main = read_csv(_adv() / "study.csv")
-    mid = read_csv(_adv() / "steps-10000" / "study.csv")
-    long = read_csv(_diag() / "budget-20000-2026-10-08" / "study.csv")
+    main = read_csv(ADVDIFF_STUDY / "study.csv")
+    mid = read_csv(ADVDIFF_STUDY / "steps-10000" / "study.csv")
+    long = read_csv(ADV_DIAGNOSTICS / "budget-20000-2026-10-08" / "study.csv")
     k0 = float(main.diffusivity_true.iloc[0])
     for s in (0.0, 0.5, 1.0):
         values = []
@@ -326,11 +300,11 @@ def budget_positions():
     """Rows of the position-by-weight-and-budget table, network seed 0, 600 points."""
     section("advection-diffusion position by weight and budget, network seed 0, median [run range]")
     sources = {
-        5000: [_adv() / "study.csv"],
-        10000: [_adv() / "steps-10000" / "study.csv"],
+        5000: [ADVDIFF_STUDY / "study.csv"],
+        10000: [ADVDIFF_STUDY / "steps-10000" / "study.csv"],
         20000: [
-            _diag() / "budget-20000-2026-10-08" / "study.csv",
-            _diag() / "supplementary-20000-2026-10-08" / "study.csv",
+            ADV_DIAGNOSTICS / "budget-20000-2026-10-08" / "study.csv",
+            ADV_DIAGNOSTICS / "supplementary-20000-2026-10-08" / "study.csv",
         ],
     }
     weights = (0.01, 0.03, 0.1, 0.3, 1.0, 3.0)
@@ -359,7 +333,7 @@ def budget_positions():
 
 
 def supplementary_rows():
-    study = read_csv(_diag() / "supplementary-20000-2026-10-08" / "study.csv")
+    study = read_csv(ADV_DIAGNOSTICS / "supplementary-20000-2026-10-08" / "study.csv")
     frame = decompose(study, "diffusivity", "diffusivity_true", FLOOR["diffusivity"])
     cells = cell_summary(frame, "diffusivity")
     section("supplementary set, median diffusivity error and position")
@@ -389,8 +363,8 @@ def supplementary_rows():
 
 def diffusivity_sweep():
     """Rows of the diffusivity table: weights up to 0.3 at 5000 updates, 1 and 3 at 20000, medians over all runs."""
-    main = read_csv(_adv() / "study.csv")
-    extra = read_csv(_diag() / "supplementary-20000-2026-10-08" / "study.csv")
+    main = read_csv(ADVDIFF_STUDY / "study.csv")
+    extra = read_csv(ADV_DIAGNOSTICS / "supplementary-20000-2026-10-08" / "study.csv")
     k0 = float(main.diffusivity_true.iloc[0])
     targets = cell_summary(
         decompose(main, "diffusivity", "diffusivity_true", FLOOR["diffusivity"]), "diffusivity"
@@ -413,9 +387,10 @@ def diffusivity_sweep():
 
 def collocation():
     section("collocation-residual diagnostic")
-    print(diagnostics.residual_summary(_diag() / "collocation-residual-2026-10-08").to_string())
+    summary = diagnostics.residual_summary(ADV_DIAGNOSTICS / "collocation-residual-2026-10-08")
+    print(summary.to_string())
     section("collocation density, every run")
-    d = diagnostics.density_frame(_diag() / "collocation-density-2026-10-08")
+    d = diagnostics.density_frame(ADV_DIAGNOSTICS / "collocation-density-2026-10-08")
     d["R"] = d.mse_dense / d.mse_collocation
     for (s, w, seed), part in d.groupby(["severity", "scaled_physics_weight", "noise_seed"]):
         part = part.sort_values("n_col")
@@ -449,10 +424,10 @@ def _verdicts(control):
 
 
 def oscillator_numbers():
-    study = pd.read_csv(_osc() / "study.csv")
+    study = pd.read_csv(OSCILLATOR_STUDY / "study.csv")
     truth = float(study.w0_true.iloc[0])
-    refs = pd.read_csv(_osc() / "references.csv")
-    res = pd.read_csv(_osc() / "residual_references.csv")
+    refs = pd.read_csv(OSCILLATOR_STUDY / "references.csv")
+    res = pd.read_csv(OSCILLATOR_STUDY / "residual_references.csv")
     show("oscillator reference kinds", refs.groupby("reference").size().to_frame("rows"))
     show("oscillator residual reference kinds", res.groupby("reference").size().to_frame("rows"))
     rows = []
@@ -499,10 +474,10 @@ def oscillator_numbers():
 
 
 def advection_diffusion_numbers():
-    study = pd.read_csv(_adv() / "study.csv")
+    study = pd.read_csv(ADVDIFF_STUDY / "study.csv")
     a0, k0 = float(study.velocity_true.iloc[0]), float(study.diffusivity_true.iloc[0])
-    refs = pd.read_csv(_adv() / "references.csv")
-    res = pd.read_csv(_adv() / "residual_references.csv")
+    refs = pd.read_csv(ADVDIFF_STUDY / "references.csv")
+    res = pd.read_csv(ADVDIFF_STUDY / "residual_references.csv")
     show("advdiff reference kinds", refs.groupby("reference").size().to_frame("rows"))
     show("advdiff residual reference kinds", res.groupby("reference").size().to_frame("rows"))
     rows = []
@@ -552,7 +527,7 @@ def advection_diffusion_numbers():
 
 
 def supplementary_numbers():
-    study = pd.read_csv(_diag() / "supplementary-20000-2026-10-08" / "study.csv")
+    study = pd.read_csv(ADV_DIAGNOSTICS / "supplementary-20000-2026-10-08" / "study.csv")
     a0 = float(study.velocity_true.iloc[0])
     study["velocity_pct"] = pct(study.velocity_final, a0)
     cells = study.groupby(["severity", "scaled_physics_weight"]).agg(
@@ -583,33 +558,6 @@ def supplementary_numbers():
     )
 
 
-def interval_table(frame, coefficient, truth, floor, group):
-    """Return the median error and position with intervals, per group of rows."""
-    decomposed = decompose(frame, coefficient, truth, floor)
-    decomposed = decomposed[~decomposed[f"{coefficient}_off_range"]]
-    rows = []
-    for key, cell in decomposed.groupby(group):
-        key = key if isinstance(key, tuple) else (key,)
-        low, high = bootstrap_median(cell, f"{coefficient}_total")
-        p_low, p_high = bootstrap_median(cell, f"{coefficient}_position")
-        rows.append(
-            {
-                **dict(zip(group, key, strict=True)),
-                "runs": len(cell),
-                "median_pct": 100 * cell[f"{coefficient}_total"].median(),
-                "ci_pct": f"[{100 * low:+.2f}, {100 * high:+.2f}]",
-                "position": cell[f"{coefficient}_position"].median(),
-                "position_ci": f"[{p_low:.2f}, {p_high:.2f}]",
-            }
-        )
-    return pd.DataFrame(rows)
-
-
-def show_intervals(title, table):
-    print(f"\n## {title}\n")
-    print(table.round(3).to_string(index=False))
-
-
 def tables_part():
     oscillator_rows()
     advection_diffusion_rows()
@@ -626,33 +574,3 @@ def numbers_part():
     oscillator_numbers()
     advection_diffusion_numbers()
     supplementary_numbers()
-
-
-def intervals_part():
-    pd.set_option("display.width", 200)
-    group = ["severity", "scaled_physics_weight"]
-    main = read_csv(_osc() / "study.csv")
-    show_intervals(
-        "Oscillator, frequency, main grid", interval_table(main, "w0", "w0_true", 0.01, group)
-    )
-    long = read_csv(_osc() / "steps-18000" / "study.csv")
-    show_intervals(
-        "Oscillator, frequency, 18,000 updates, Lambda = 100 (network seed 0)",
-        interval_table(long[long.scaled_physics_weight == 100.0], "w0", "w0_true", 0.01, group),
-    )
-    adv = read_csv(_adv() / "study.csv")
-    for name, truth, floor in (
-        ("diffusivity", "diffusivity_true", 0.10),
-        ("velocity", "velocity_true", 0.02),
-    ):
-        show_intervals(
-            f"Advection--diffusion, {name}, main grid",
-            interval_table(adv, name, truth, floor, group),
-        )
-    for folder in ("budget-20000-2026-10-08", "supplementary-20000-2026-10-08"):
-        path = _diag() / folder / "study.csv"
-        if path.exists():
-            show_intervals(
-                f"Advection--diffusion, diffusivity, {folder}",
-                interval_table(read_csv(path), "diffusivity", "diffusivity_true", 0.10, group),
-            )

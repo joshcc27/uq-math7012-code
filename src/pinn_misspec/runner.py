@@ -487,10 +487,6 @@ def run_study(design, output, hooks, overrides=None, gate=True, workers=1, save_
     Returns:
         Counts of cells ``planned``, ``skipped`` (already recorded) and ``run``.
     """
-    if save_networks and hooks.network_record is None:
-        raise ValueError("saving networks needs hooks with a network_record")
-    if workers > 1 and hooks.source is None:
-        raise ValueError("worker processes need hooks with a source")
     output = Path(output)
     overrides = check_overrides(overrides)
     (output / "traces").mkdir(parents=True, exist_ok=True)

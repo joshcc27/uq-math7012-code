@@ -8,7 +8,7 @@ fitted; ``severity=None`` fits both, which is the relaxed check. The trial state
 ``u0 + v0 t + phi(t) N(t/T)`` imposes the initial conditions exactly.
 
 Run ids hash the whole configuration, so it keeps the archive's key names (``w0``,
-``g``) and a few entries that nothing reads any more.
+``g``) and the unread entries of ``INERT``.
 """
 
 import time
@@ -20,14 +20,7 @@ import jax.numpy as jnp
 import numpy as np
 import optax
 
-from pinn_misspec.training import (
-    apply_overrides,
-    build_network,
-    cosine_adam,
-    finite,
-    integral,
-    resume,
-)
+from pinn_misspec.training import apply_overrides, build_network, cosine_adam, finite, integral
 
 # Recorded with every run. Bump it when a change makes new runs incomparable
 # with the archived ones.
@@ -56,8 +49,8 @@ TRIAL_WINDOW_FRACTION = 0.1
 NETWORK_LEARNING_RATE = 1e-2
 THETA_LEARNING_RATE = 5e-4
 
-# Not read any more, but part of every archived configuration, so they stay
-# for the run ids.
+# Nothing reads these, but they are part of every archived configuration and so
+# of every run id.
 INERT = {
     "method": "joint",
     "pretrain_steps": 800,
@@ -309,17 +302,14 @@ def loss_with_components(
     return data_loss + weight * physics_loss, (data_loss, physics_loss)
 
 
-def run_adam(params, optimizer, loss_fn, weight, steps, gamma_imposed, optimizer_state=None):
+def run_adam(params, optimizer, loss_fn, weight, steps, gamma_imposed):
     """Run ``steps`` Adam updates under ``lax.scan``.
 
     Row ``k`` of the trace holds the parameters and losses of the iterate
     entering update ``k``, and a final row holds the iterate the run ends on,
     so the trace has ``steps + 1`` rows ``[omega, gamma, data, residual]``.
-    Continuing a run must pass its saved ``optimizer_state``, because the
-    schedule is indexed by the step count stored there.
     """
-    if optimizer_state is None:
-        optimizer_state = optimizer.init(params)
+    optimizer_state = optimizer.init(params)
 
     def trace_row(current_params, losses):
         omega, gamma = coefficients(current_params[1], gamma_imposed)
@@ -333,12 +323,10 @@ def run_adam(params, optimizer, loss_fn, weight, steps, gamma_imposed, optimizer
         current_params = optax.apply_updates(current_params, updates)
         return (current_params, optimizer_state), row
 
-    (params, optimizer_state), trace = jax.lax.scan(
-        step, (params, optimizer_state), None, length=steps
-    )
+    (params, _), trace = jax.lax.scan(step, (params, optimizer_state), None, length=steps)
     _, losses = loss_fn(params, weight)
     trace = jnp.concatenate([trace, trace_row(params, losses)[None, :]], axis=0)
-    return params, optimizer_state, trace
+    return params, trace
 
 
 def make_observations(config):
@@ -400,20 +388,11 @@ def training_setup(config):
     }
 
 
-def run_experiment(config, checkpoint=None):
+def run_experiment(config):
     """Train one PINN and return its network, estimates, losses and trace.
 
-    Args:
-        config: A configuration from ``default_config``.
-        checkpoint: ``(params, optimizer_state, steps_done)`` from an earlier
-            part of the same run, or ``None``. Only the remaining updates run,
-            against the full schedule horizon, so a split run reproduces an
-            uninterrupted one.
-
-    Returns:
-        Dictionary with the network, parameters, optimizer state, the estimates
-        ``w0`` and ``g``, the final losses, the trace and the data. Nothing is
-        written to disk.
+    The result holds the network and parameters, the estimates ``w0`` and
+    ``g``, the final losses, the trace and the data. Nothing is written to disk.
     """
     validate_config(config)
     started = time.perf_counter()
@@ -421,21 +400,10 @@ def run_experiment(config, checkpoint=None):
     setup = training_setup(config)
     weight = config["physics_weight"]
     steps = int(config["physics_steps"])
-    params, optimizer_state, steps_done = resume(checkpoint, steps, setup["params"])
     optimizer = optax.multi_transform(cosine_adam(config, steps), setup["labels"])
-    params, optimizer_state, trace = run_adam(
-        params,
-        optimizer,
-        setup["loss"],
-        weight,
-        steps - steps_done,
-        gamma_imposed,
-        optimizer_state,
+    params, trace = run_adam(
+        setup["params"], optimizer, setup["loss"], weight, steps, gamma_imposed
     )
-    if steps_done:
-        # Row zero repeats the checkpoint's iterate, which the earlier part of
-        # the run already recorded as its last row.
-        trace = trace[1:]
 
     omega, gamma = map(float, coefficients(params[1], gamma_imposed))
     _, component_losses = setup["loss"](params, weight)
@@ -445,7 +413,6 @@ def run_experiment(config, checkpoint=None):
         "config": config,
         "net": eqx.combine(params[0], setup["static_net"]),
         "params": params,
-        "optimizer_state": optimizer_state,
         "w0": omega,
         "g": gamma,
         "data_loss": data_loss,

@@ -1,12 +1,12 @@
-"""Figures drawn from saved networks: what the neural state does between the data.
+"""Figures drawn from saved networks, showing what the neural state does between the data.
 
     uv run python -m pinn_misspec.report network-figures --out <folder>
 
-These need trained networks, which only two sets of runs saved: the advection--diffusion
-full-grid density sweep (``dense-grid-2026-10-25``) and the oscillator residual-structure
-diagnostic (``data-residual-structure-2026-10-25``), whose configurations are cells of the
-main grid. The published results archive does not include the networks, so these
-figures need the full local results. Nothing here trains a network.
+Two sets of runs saved their networks: the advection--diffusion full-grid density sweep
+(``dense-grid-2026-10-25``) and the oscillator residual-structure diagnostic
+(``data-residual-structure-2026-10-25``), whose configurations are cells of the main
+grid. The published results archive leaves the networks out, so these figures need the
+full local results.
 """
 
 import matplotlib

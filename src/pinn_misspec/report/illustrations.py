@@ -10,12 +10,11 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.optimize import minimize_scalar
 
 from . import frame as rf
 
-C1, C2, C3 = rf.PINN, rf.SOLUTION_END, rf.RESIDUAL_END  # blue, vermillion, bluish green
-INK, MUTED, GRID = rf.INK, rf.MUTED, rf.GRID
+C1, C2, C3 = rf.PINN, rf.SOLUTION_END, rf.RESIDUAL_END  # blue, vermilion, bluish green
+INK, MUTED = rf.INK, rf.MUTED
 
 STYLE = {**rf.style(), "lines.linewidth": 1.4}
 
@@ -145,143 +144,9 @@ def falling_object(out):
     )
 
 
-OMEGA, GAMMA_TRUE, T_END = 2.0 * np.pi, 0.30, 3.0
-X0, V0 = 1.0, 0.0
-# The misspecified severities of the two main grids.
-OSC_SEVERITIES = (-0.75, -0.5, -0.25, 0.5, 1.0, 2.0)
-ADV_SEVERITIES = (0.1, 0.25, 0.5, 1.0)
-
-
-def osc(t, gamma, omega=OMEGA, x0=X0, v0=V0):
-    """Return the displacement of the damped oscillator in each damping regime."""
-    if gamma < omega:  # underdamped
-        wd = np.sqrt(omega**2 - gamma**2)
-        return np.exp(-gamma * t) * (x0 * np.cos(wd * t) + (v0 + gamma * x0) / wd * np.sin(wd * t))
-    if np.isclose(gamma, omega):  # critically damped
-        return np.exp(-gamma * t) * (x0 + (v0 + gamma * x0) * t)
-    r = np.sqrt(gamma**2 - omega**2)  # overdamped
-    return np.exp(-gamma * t) * (x0 * np.cosh(r * t) + (v0 + gamma * x0) / r * np.sinh(r * t))
-
-
-def oscillator_projection(
-    t_obs, truth, gamma_imposed, *, bounds=(0.01, 40.0), grid_size=2001, u0=X0, v0=V0
-):
-    """Return the best frequency in ``bounds``, and its RMSE, with damping and ICs fixed.
-
-    The same scan-then-refine search as the study's solution fit, on a plain
-    NumPy closed form.
-    """
-    t_obs, truth = np.asarray(t_obs, dtype=float), np.asarray(truth, dtype=float)
-    lower, upper = bounds
-
-    def objective(omega):
-        return float(np.mean((osc(t_obs, gamma_imposed, omega, u0, v0) - truth) ** 2))
-
-    frequencies = np.linspace(lower, upper, grid_size)
-    losses = np.array([objective(omega) for omega in frequencies])
-    if not np.all(np.isfinite(losses)):
-        raise ValueError("Non-finite trajectory loss on the projection search grid")
-    minima = np.flatnonzero((losses[1:-1] <= losses[:-2]) & (losses[1:-1] <= losses[2:])) + 1
-    # The best grid point stays a candidate, so refinement never worsens the scan.
-    best_index = int(np.argmin(losses))
-    candidates = [
-        (frequencies[best_index], losses[best_index]),
-        (lower, losses[0]),
-        (upper, losses[-1]),
-    ]
-    for index in minima:
-        result = minimize_scalar(
-            objective,
-            bounds=(frequencies[index - 1], frequencies[index + 1]),
-            method="bounded",
-            options={"xatol": 1e-10},
-        )
-        if not result.success or not np.isfinite(result.fun):
-            raise RuntimeError("Projection candidate refinement failed")
-        candidates.append((float(result.x), float(result.fun)))
-    frequency, loss = min(candidates, key=lambda candidate: candidate[1])
-    return float(frequency), float(np.sqrt(loss))
-
-
-def oscillator(out):
-    """Illustrate the frequency compensating for wrong damping."""
-    t_obs = np.linspace(0, T_END, 201)
-    truth_obs = osc(t_obs, GAMMA_TRUE)
-    t = np.linspace(0, T_END, 1200)  # Smooth rendering, not the fitting design.
-    ut = osc(t, GAMMA_TRUE)
-    fig, (a, b) = plt.subplots(1, 2, figsize=rf.figure_size(0.94, 2.6))
-
-    gw = 0.90  # the study's largest imposed damping, s = 2
-    w_projected, discrepancy = oscillator_projection(t_obs, truth_obs, gw)
-    uproj = osc(t, gw, w_projected)
-    unaive = osc(t, gw)
-
-    # As in the falling-object figure: the fitted imposed curve, here the solution-fit
-    # target, is dash-dotted, and the imposed curve at the true value grey dotted.
-    a.plot(t, ut, color=C1, label="generating")
-    a.plot(t, uproj, color=C2, ls="-.", label=r"imposed, fitted $\omega$")
-    a.plot(t, unaive, color=MUTED, ls=":", label=r"imposed, $\omega^{\dagger}$")
-    a.axhline(0, color=MUTED, lw=0.6)
-    a.set_xlabel(r"$t$")
-    a.set_ylabel(r"$u(t)$")
-    a.set_title(r"(a) $\gamma_{s}=0.90$, $s=2$", loc="left")
-    a.set_xlim(0, T_END)
-    grid(a)
-
-    # Frequency moves the phase but not the amplitude decay, which only damping sets.
-    # Severity moves the imposed decay and leaves the generating one fixed, so every
-    # severity of the grid gets its own imposed curve, labelled at the right.
-    b.plot(t, np.exp(-GAMMA_TRUE * t), color=C1)
-    for k, s in enumerate(OSC_SEVERITIES):
-        gamma_s = GAMMA_TRUE * (1.0 + s)
-        b.plot(
-            t,
-            np.exp(-gamma_s * t),
-            color=C2,
-            ls="--",
-            lw=1.0,
-            label=r"imposed decay, $\gamma_{s}=\gamma^{\dagger}(1+s)$" if k == 0 else None,
-        )
-    for s in (0.0, *OSC_SEVERITIES):
-        b.text(
-            T_END * 1.02,
-            np.exp(-GAMMA_TRUE * (1.0 + s) * T_END),
-            f"${s:g}$",
-            va="center",
-            ha="left",
-            fontsize=7.5,
-            color=INK,
-            clip_on=False,
-        )
-    b.text(T_END * 1.02, 0.97, "$s$", va="center", ha="left", fontsize=7.5, color=INK)
-    b.set_xlabel(r"$t$")
-    b.set_ylabel(r"$e^{-\gamma t}$")
-    b.set_title("(b) amplitude decay at each severity", loc="left")
-    b.set_xlim(0, T_END)
-    b.set_ylim(0, 1.05)
-    grid(b)
-
-    # One legend for both panels: the generating curve is the same solid blue in each,
-    # and the imposed decay in (b) belongs to both imposed curves of (a).
-    handles, labels = a.get_legend_handles_labels()
-    decay_handles, decay_labels = b.get_legend_handles_labels()
-    fig.legend(
-        handles + decay_handles,
-        labels + decay_labels,
-        loc="outside lower center",
-        ncol=2,
-        handlelength=2.2,
-        columnspacing=1.6,
-    )
-    fig.savefig(out / "osc-misspecification.pdf")
-    plt.close(fig)
-    print(
-        f"[check] fixed-IC projection, gamma={gw:.2f}: omega={w_projected:.6f}, "
-        f"d_N={discrepancy:.6f}"
-    )
-
-
 VEL, KAPPA = 1.0, 0.01
+# The misspecified severities of the advection-diffusion main grid.
+ADV_SEVERITIES = (0.1, 0.25, 0.5, 1.0)
 
 
 def advdiff(x, t, v=VEL, kap=KAPPA, kmax=64):
@@ -306,7 +171,7 @@ def advection_diffusion(out):
     true_final = np.exp(-s_shown) * imposed_final
     fig, (a, b) = plt.subplots(1, 2, figsize=rf.figure_size(0.94, 2.6))
 
-    # Same styles as the oscillator figure: generating solid blue, imposed dashed vermilion.
+    # Generating solid blue and imposed dashed vermilion, as in the other illustrations.
     a.plot(x, true_final, color=C1, label="generating")
     a.plot(x, imposed_final, color=C2, ls="--", label=r"imposed, $\mu=0$")
     a.plot(x, initial, color=MUTED, ls=":", label=r"initial profile, $t=0$")
@@ -364,14 +229,8 @@ def advection_diffusion(out):
 
 
 def illustrations(out):
-    """Write the four illustrative figures to ``out``; return their file names."""
+    """Write the three illustrative figures to ``out``; return their file names."""
     with plt.rc_context(STYLE):
         falling_object(out)
-        oscillator(out)
         advection_diffusion(out)
-    return [
-        "falling-object.pdf",
-        "falling-object-targets.pdf",
-        "osc-misspecification.pdf",
-        "advdiff-misspecification.pdf",
-    ]
+    return ["falling-object.pdf", "falling-object-targets.pdf", "advdiff-misspecification.pdf"]

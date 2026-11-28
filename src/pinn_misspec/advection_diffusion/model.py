@@ -7,8 +7,8 @@ Severity is ``s = mu T``. With ``fit_sink`` the sink is trained as a third
 coefficient, which is the relaxed check. The trial state is periodic and imposes the
 initial profile exactly.
 
-Run ids hash the whole configuration, so it keeps the archive's key names and a few
-entries that nothing reads any more; ``collocation_pool`` appears only when set.
+Run ids hash the whole configuration, so it keeps the archive's key names and the
+unread entries of ``INERT``; ``collocation_pool`` appears only when set.
 """
 
 import time
@@ -20,14 +20,7 @@ import jax.numpy as jnp
 import numpy as np
 import optax
 
-from pinn_misspec.training import (
-    apply_overrides,
-    build_network,
-    cosine_adam,
-    finite,
-    integral,
-    resume,
-)
+from pinn_misspec.training import apply_overrides, build_network, cosine_adam, finite, integral
 
 PROTOCOL_VERSION = "v2-sink-severity"
 
@@ -56,8 +49,8 @@ NETWORK_LEARNING_RATE = 1e-2
 THETA_LEARNING_RATE = 3e-3
 PHYSICS_STEPS = 5000
 
-# Not read any more, but part of every archived configuration, so they stay
-# for the run ids.
+# Nothing reads these, but they are part of every archived configuration and so
+# of every run id.
 INERT = {
     "method": "joint",
     "verdict_window": 0.10,
@@ -178,12 +171,7 @@ def sink_rate(config):
 
 def raw_physics_weight(scaled, config):
     """Convert the reported weight ``Lambda = lambda / T^2`` to the loss weight ``lambda``."""
-    scaled, t_end = float(scaled), float(config["t_end"])
-    if not np.isfinite(scaled) or scaled < 0.0:
-        raise ValueError("scaled weight must be finite and non-negative")
-    if not np.isfinite(t_end) or t_end <= 0.0:
-        raise ValueError("t_end must be finite and positive")
-    return scaled * t_end**2
+    return float(scaled) * float(config["t_end"]) ** 2
 
 
 def scaled_physics_weight(config):
@@ -363,7 +351,6 @@ def residual_at(net, theta, point, trial):
         + velocity * gradient[0]
         - diffusivity * spatial_derivative_gradient(net, point, trial)[0]
     )
-    # Not added as zero otherwise, so the conservative residual is unchanged.
     sink = fitted_sink(theta)
     if sink is not None:
         value = value + sink * state_at(net, point, trial)
@@ -392,14 +379,13 @@ def loss_with_components(
     return data_loss + weight * physics_loss, (data_loss, physics_loss)
 
 
-def run_adam(params, optimizer, loss_fn, weight, steps, optimizer_state=None):
+def run_adam(params, optimizer, loss_fn, weight, steps):
     """Run ``steps`` Adam updates and return the trace with the final iterate appended.
 
     Each trace row is ``[a, kappa, data, residual]``, then the sink if it is
     fitted, for the iterate entering that update.
     """
-    if optimizer_state is None:
-        optimizer_state = optimizer.init(params)
+    optimizer_state = optimizer.init(params)
 
     def measure(current_params):
         _, losses = loss_fn(current_params, weight)
@@ -415,11 +401,9 @@ def run_adam(params, optimizer, loss_fn, weight, steps, optimizer_state=None):
         updates, current_state = optimizer.update(gradients, current_state, current_params)
         return (optax.apply_updates(current_params, updates), current_state), row
 
-    (params, optimizer_state), trace = jax.lax.scan(
-        step, (params, optimizer_state), None, length=steps
-    )
+    (params, _), trace = jax.lax.scan(step, (params, optimizer_state), None, length=steps)
     trace = jnp.concatenate([trace, measure(params)[None, :]], axis=0)
-    return params, optimizer_state, trace
+    return params, trace
 
 
 def training_setup(config):
@@ -453,30 +437,19 @@ def training_setup(config):
     }
 
 
-def run_experiment(config, checkpoint=None):
+def run_experiment(config):
     """Train one PINN and return its network, estimates, losses and trace.
 
-    Args:
-        config: A configuration from ``default_config``.
-        checkpoint: ``(params, optimizer_state, steps_done)`` from an earlier
-            part of the same run, or ``None``.
-
-    Returns:
-        Dictionary with the network, parameters, optimizer state, the
-        estimates, the final losses, the trace and the data.
+    The result holds the network and parameters, the estimates, the final
+    losses, the trace and the data. Nothing is written to disk.
     """
     validate_config(config)
     started = time.perf_counter()
     setup = training_setup(config)
     weight = config["physics_weight"]
     steps = int(config["physics_steps"])
-    params, optimizer_state, steps_done = resume(checkpoint, steps, setup["params"])
     optimizer = optax.multi_transform(cosine_adam(config, steps), setup["labels"])
-    params, optimizer_state, trace = run_adam(
-        params, optimizer, setup["loss"], weight, steps - steps_done, optimizer_state
-    )
-    if steps_done:
-        trace = trace[1:]
+    params, trace = run_adam(setup["params"], optimizer, setup["loss"], weight, steps)
     velocity, diffusivity = map(float, coefficients(params[1]))
     sink = fitted_sink(params[1])
     _, losses = setup["loss"](params, weight)
@@ -486,7 +459,6 @@ def run_experiment(config, checkpoint=None):
         "config": config,
         "net": eqx.combine(params[0], setup["static_net"]),
         "params": params,
-        "optimizer_state": optimizer_state,
         "velocity": velocity,
         "diffusivity": diffusivity,
         "sink": None if sink is None else float(sink),

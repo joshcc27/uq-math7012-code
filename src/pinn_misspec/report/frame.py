@@ -53,28 +53,31 @@ BOOTSTRAP_DRAWS = 2000
 BOOTSTRAP_SEED = 20261008
 
 
-def oscillator_study():
-    return OSCILLATOR / "study"
-
-
-def advdiff_study():
-    return ADVECTION_DIFFUSION / "study"
-
-
-def oscillator_lambda100_sources():
-    """The two sources of the oscillator's Lambda = 100 column at 18000 updates.
-
-    Network seed 0 comes from the budget check and seeds 1 and 2 from their own run.
-    """
-    return (
-        OSCILLATOR / "study" / "steps-18000" / "study.csv",
-        OSCILLATOR / "diagnostics" / "lambda100-18000-seeds-1-2-2026-10-11" / "study.csv",
-    )
+OSCILLATOR_STUDY = OSCILLATOR / "study"
+ADVDIFF_STUDY = ADVECTION_DIFFUSION / "study"
+# The oscillator's Lambda = 100 column at 18000 updates: network seed 0 from the
+# budget check, seeds 1 and 2 from their own run.
+OSCILLATOR_LAMBDA100 = (
+    OSCILLATOR_STUDY / "steps-18000" / "study.csv",
+    OSCILLATOR / "diagnostics" / "lambda100-18000-seeds-1-2-2026-10-11" / "study.csv",
+)
 
 
 def read_csv(path):
     """Read a saved table with exact float round-tripping."""
     return pd.read_csv(path, dtype={"run_id": str}, float_precision="round_trip")
+
+
+def reported_oscillator(study):
+    """Return the oscillator's main-grid rows with Lambda = 100 taken from the 18000-update runs.
+
+    9000 updates are too short at Lambda = 100, so the thesis reports that column
+    from every network seed at 18000 updates.
+    """
+    longer = pd.concat([read_csv(path) for path in OSCILLATOR_LAMBDA100], ignore_index=True)
+    longer = longer[longer.scaled_physics_weight == 100.0]
+    assert len(longer) == 105, f"expected 105 runs at Lambda 100, found {len(longer)}"
+    return pd.concat([study[study.scaled_physics_weight != 100.0], longer], ignore_index=True)
 
 
 def decompose(frame, coefficient, truth_column, floor=OFF_RANGE_FLOOR):
@@ -202,9 +205,9 @@ def plot_coefficient_panels(frame, references, coefficient, symbol, path, unreli
 
     Runs are faint dots and the median over all runs a line. Runs beyond the
     axis are drawn as triangles at the edge. ``references`` maps each severity
-    to its mean target errors in
-    percent; segments into ``unreliable`` weights are dotted. The legend takes the
-    first empty panel slot, or sits below the panels when there is none.
+    to its mean target errors in percent; segments into ``unreliable`` weights
+    are dotted. The legend takes the first empty panel slot, or sits below the
+    panels when there is none.
     """
     c = coefficient
     severities = sorted(frame.severity.unique())
@@ -338,22 +341,13 @@ def plot_coefficient_panels(frame, references, coefficient, symbol, path, unreli
 
 
 def coefficient_figures(out):
-    """Write the frequency and diffusivity panel figures to ``out``.
-
-    The oscillator's Lambda = 100 column is taken from the 18000-update runs of
-    every network seed, because 9000 updates are too short there.
-    """
-    study = read_csv(oscillator_study() / "study.csv")
-    frame = decompose(study, "w0", "w0_true", FLOOR["w0"])
-    references = reference_errors(frame, "w0", "w0_true")
-    longer = pd.concat(
-        [read_csv(path) for path in oscillator_lambda100_sources()], ignore_index=True
-    )
-    longer = decompose(longer[longer.scaled_physics_weight == 100.0], "w0", "w0_true", FLOOR["w0"])
-    reported = pd.concat([frame[frame.scaled_physics_weight != 100.0], longer], ignore_index=True)
+    """Write the frequency and diffusivity panel figures to ``out``."""
+    study = read_csv(OSCILLATOR_STUDY / "study.csv")
+    references = reference_errors(decompose(study, "w0", "w0_true", FLOOR["w0"]), "w0", "w0_true")
+    reported = decompose(reported_oscillator(study), "w0", "w0_true", FLOOR["w0"])
     plot_coefficient_panels(reported, references, "w0", r"\omega", out / "osc-w0-vs-weight.pdf")
 
-    study = read_csv(advdiff_study() / "study.csv")
+    study = read_csv(ADVDIFF_STUDY / "study.csv")
     frame = decompose(study, "diffusivity", "diffusivity_true", FLOOR["diffusivity"])
     references = reference_errors(frame, "diffusivity", "diffusivity_true")
     plot_coefficient_panels(

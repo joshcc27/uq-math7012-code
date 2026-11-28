@@ -2,7 +2,6 @@
 
     uv run python -m pinn_misspec.report tables        # table rows, as LaTeX
     uv run python -m pinn_misspec.report numbers       # the other quoted values
-    uv run python -m pinn_misspec.report intervals     # cluster-bootstrap intervals
     uv run python -m pinn_misspec.report checks        # the budget-check counts
     uv run python -m pinn_misspec.report screens       # the control screens
     uv run python -m pinn_misspec.report figures       # the thesis figures
@@ -31,7 +30,7 @@ def main(argv=None):
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("tables", "numbers", "intervals", "checks", "screens"):
+    for name in ("tables", "numbers", "checks", "screens"):
         commands.add_parser(name)
     figures = commands.add_parser("figures")
     figures.add_argument("--out", type=Path, default=THESIS_FIGURES)
@@ -43,12 +42,6 @@ def main(argv=None):
     diagnostic.add_argument(
         "--folder", type=Path, help="analyse this folder instead, such as a rerun"
     )
-    diagnostic.add_argument(
-        "--monte-carlo",
-        type=int,
-        metavar="SEEDS",
-        help="relaxed-damping-noise only: refit the noisy solution fits of this many seeds first",
-    )
     arguments = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -56,8 +49,6 @@ def main(argv=None):
         tables.tables_part()
     elif arguments.command == "numbers":
         tables.numbers_part()
-    elif arguments.command == "intervals":
-        tables.intervals_part()
     elif arguments.command == "checks":
         checks.budget_counts()
     elif arguments.command == "screens":
@@ -77,10 +68,7 @@ def main(argv=None):
             print(f"{name:45s} {function.__doc__.splitlines()[0]}")
     else:
         parent, function = diagnostics.DIAGNOSTICS[arguments.name]
-        folder = arguments.folder or parent / arguments.name
-        if arguments.monte_carlo:
-            diagnostics.solution_fit_monte_carlo(arguments.monte_carlo, folder / "solfit_mc.csv")
-        function(folder)
+        function(arguments.folder or parent / arguments.name)
 
 
 if __name__ == "__main__":
