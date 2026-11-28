@@ -3,7 +3,7 @@
 Code for the MATH7012 thesis *System identification with physics-informed neural
 networks: a simulation study of parameter compensation under model misspecification*
 (Joshua Cox, The University of Queensland, November 2026).
-[Thesis PDF](https://github.com/joshcc27/uq-math7012-code/releases/download/v1.1.0/thesis.pdf).
+[Thesis PDF](thesis.pdf).
 
 Physics-informed neural networks (PINNs) are used to estimate physical parameters by
 fitting a network to data while penalising departures from a differential equation.
@@ -150,6 +150,7 @@ src/pinn_misspec/
   report/                tables, figures and diagnostics from saved results
     __main__.py          the report commands
 studies/                 one script per group of thesis studies
+thesis.pdf               the thesis
 ```
 
 ## Notation
